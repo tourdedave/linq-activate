@@ -97,7 +97,7 @@ function harness(failAction?: string) {
   return { app, sends, typing, scheduler };
 }
 
-test("runs the paced flow with revised copy, confetti, and typing indicators", async () => {
+test("runs the paced flow with optional Phone UI, confetti, and two typed follow-ups", async () => {
   const { app, sends, typing, scheduler } = harness();
   await app.handle(inbound("activate", "activate"));
   assert.equal(app.state, "WAITING_FOR_API_SEND");
@@ -108,9 +108,10 @@ test("runs the paced flow with revised copy, confetti, and typing indicators", a
 
   await app.handle(sent("developer-sent", "developer-message"));
   assert.equal(app.state, "WAITING_FOR_REPLY");
+  assert.equal(sends.at(-1)!.text, "Nice — that message came from your API call.\n\nYou can also view and test conversations from Phone UI in the dashboard.\n\nFor now, reply to this message from your phone.");
   await app.handle(inbound("reply", "hello"));
   assert.equal(app.state, "WAITING_FOR_REACTION");
-  assert.equal(sends.at(-1)!.text, "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message.");
+  assert.equal(sends.at(-1)!.text, "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message — from your phone or Phone UI.");
 
   const reactionTarget = sends.find((item) => item.action === "reply-prompt")!.id;
   assert.equal(await app.handle(reaction("wrong-reaction", "another-message")), "ignored");
@@ -133,6 +134,14 @@ test("runs the paced flow with revised copy, confetti, and typing indicators", a
   await scheduler.advance(2_500);
   assert.deepEqual(sends.map((item) => item.action), ["activated", "api-send", "reply-prompt", "core", "cli", "examples"]);
   assert.deepEqual(typing.map((item) => item.action), ["start", "stop", "start", "stop"]);
+  const followUps = sends.filter((item) => item.action === "cli" || item.action === "examples");
+  assert.equal(followUps.length, 2);
+  assert.equal(followUps[0]!.action, "cli");
+  assert.equal(followUps[0]!.text, "If you live in the terminal, there's another tool worth knowing about: the Linq CLI.\n\nSee it in action:\nhttps://www.youtube.com/watch?v=TBzyegR61Ro");
+  assert.equal(followUps[1]!.action, "examples");
+  assert.match(followUps[1]!.text, /https:\/\/docs\.linqapp\.com\/guides\/resources\/example\//);
+  assert.match(followUps[1]!.text, /https:\/\/docs\.linqapp\.com\/getting-started\/best-practices\//);
+  assert.match(followUps[1]!.text, /We're excited to see what you build with Linq\.$/);
 });
 
 test("a duplicate reaction does not send or schedule the completion sequence twice", async () => {

@@ -1,14 +1,15 @@
 import type { LinqEvent, MessageData, ReactionData, State } from "./types.js";
 
 const EXAMPLES_URL = "https://docs.linqapp.com/guides/resources/example/";
+const BEST_PRACTICES_URL = "https://docs.linqapp.com/getting-started/best-practices/";
 
 const COPY = {
   activated: "You're live 👋\n\nThis is your new Linq number replying to you.\n\nNext: back in your dashboard, copy the Send a message snippet and run it.",
-  apiSend: "Nice — that message came from your API call.\n\nNow open Phone UI in your dashboard. You'll see this conversation there too.\n\nThen reply to this message from your phone.",
-  reply: "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message.",
+  apiSend: "Nice — that message came from your API call.\n\nYou can also view and test conversations from Phone UI in the dashboard.\n\nFor now, reply to this message from your phone.",
+  reply: "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message — from your phone or Phone UI.",
   core: "Nice — that 👍 came through too.\n\nYou've now completed the core loop:\n\nsend → view → reply → react 🎉",
   cli: "If you live in the terminal, there's another tool worth knowing about: the Linq CLI.\n\nSee it in action:\nhttps://www.youtube.com/watch?v=TBzyegR61Ro",
-  examples: `Ready to build something?\n\nLinq already has examples for AI agents, bookings, Claude Code, and more:\n\n${EXAMPLES_URL}`,
+  examples: `Ready to build something?\n\nLinq has examples for AI agents, bookings, Claude Code, and more:\n${EXAMPLES_URL}\n\nBefore you build for real, take a quick look at Linq's messaging best practices:\n${BEST_PRACTICES_URL}\n\nWe're excited to see what you build with Linq.`,
   reset: "Demo reset. Send `activate` to start again.",
 } as const;
 
