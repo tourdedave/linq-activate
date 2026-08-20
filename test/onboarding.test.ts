@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Onboarding } from "../src/onboarding.js";
+import { Onboarding, type Scheduler, type SendOptions } from "../src/onboarding.js";
 import type { LinqEvent } from "../src/types.js";
 
 const recipient = "+12025550124";
@@ -49,18 +49,56 @@ function reaction(id: string, messageId: string, from = recipient): LinqEvent {
   };
 }
 
-function harness() {
-  const sends: Array<{ chatId: string; text: string; action: string; eventId: string; id: string }> = [];
-  const app = new Onboarding(recipient, "reset demo", async (chatId, text, action, eventId) => {
-    const id = `app-${++sequence}`;
-    sends.push({ chatId, text, action, eventId, id });
-    return id;
-  });
-  return { app, sends };
+class FakeScheduler implements Scheduler {
+  private now = 0;
+  private nextId = 1;
+  private readonly tasks = new Map<number, { at: number; callback: () => void }>();
+
+  setTimeout(callback: () => void, delayMs: number) {
+    const id = this.nextId++;
+    this.tasks.set(id, { at: this.now + delayMs, callback });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  }
+
+  clearTimeout(timer: ReturnType<typeof setTimeout>) {
+    this.tasks.delete(timer as unknown as number);
+  }
+
+  async advance(delayMs: number) {
+    const target = this.now + delayMs;
+    while (true) {
+      const next = [...this.tasks.entries()]
+        .filter(([, task]) => task.at <= target)
+        .sort((a, b) => a[1].at - b[1].at)[0];
+      if (!next) break;
+      this.now = next[1].at;
+      this.tasks.delete(next[0]);
+      next[1].callback();
+      for (let i = 0; i < 10; i++) await Promise.resolve();
+    }
+    this.now = target;
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  }
 }
 
-test("runs the complete deterministic flow and ignores app-originated sent events", async () => {
-  const { app, sends } = harness();
+function harness(failAction?: string) {
+  const sends: Array<{ chatId: string; text: string; action: string; eventId: string; id: string; options?: SendOptions }> = [];
+  const typing: Array<{ action: "start" | "stop"; chatId: string }> = [];
+  const scheduler = new FakeScheduler();
+  const app = new Onboarding(recipient, "reset demo", async (chatId, text, action, eventId, options) => {
+    const id = `app-${++sequence}`;
+    sends.push({ chatId, text, action, eventId, id, options });
+    if (action === failAction) throw new Error("send failed");
+    return id;
+  }, {
+    start: async (chatId) => { typing.push({ action: "start", chatId }); },
+    stop: async (chatId) => { typing.push({ action: "stop", chatId }); },
+  }, scheduler);
+  return { app, sends, typing, scheduler };
+}
+
+test("runs the paced flow with revised copy, confetti, and typing indicators", async () => {
+  const { app, sends, typing, scheduler } = harness();
   await app.handle(inbound("activate", "activate"));
   assert.equal(app.state, "WAITING_FOR_API_SEND");
 
@@ -72,12 +110,76 @@ test("runs the complete deterministic flow and ignores app-originated sent event
   assert.equal(app.state, "WAITING_FOR_REPLY");
   await app.handle(inbound("reply", "hello"));
   assert.equal(app.state, "WAITING_FOR_REACTION");
+  assert.equal(sends.at(-1)!.text, "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message.");
 
   const reactionTarget = sends.find((item) => item.action === "reply-prompt")!.id;
   assert.equal(await app.handle(reaction("wrong-reaction", "another-message")), "ignored");
   await app.handle(reaction("reaction", reactionTarget));
   assert.equal(app.state, "COMPLETE");
+  assert.deepEqual(sends.map((item) => item.action), ["activated", "api-send", "reply-prompt", "core"]);
+  assert.equal(sends.at(-1)!.text, "Nice — that 👍 came through too.\n\nYou've now completed the core loop:\n\nsend → view → reply → react 🎉");
+  assert.deepEqual(sends.at(-1)!.options, { effect: { type: "screen", name: "confetti" } });
+
+  await scheduler.advance(1_999);
+  assert.deepEqual(typing, []);
+  await scheduler.advance(1);
+  assert.deepEqual(typing.map((item) => item.action), ["start"]);
+  assert.equal(sends.length, 4);
+  await scheduler.advance(2_500);
+  assert.deepEqual(sends.map((item) => item.action), ["activated", "api-send", "reply-prompt", "core", "cli"]);
+  assert.deepEqual(typing.map((item) => item.action), ["start", "stop"]);
+  await scheduler.advance(3_000);
+  assert.deepEqual(typing.map((item) => item.action), ["start", "stop", "start"]);
+  await scheduler.advance(2_500);
   assert.deepEqual(sends.map((item) => item.action), ["activated", "api-send", "reply-prompt", "core", "cli", "examples"]);
+  assert.deepEqual(typing.map((item) => item.action), ["start", "stop", "start", "stop"]);
+});
+
+test("a duplicate reaction does not send or schedule the completion sequence twice", async () => {
+  const { app, sends, typing, scheduler } = harness();
+  await app.handle(inbound("activate-duplicate", "activate"));
+  await app.handle(sent("developer-duplicate", "developer-message"));
+  await app.handle(inbound("reply-duplicate", "hello"));
+  const target = sends.find((item) => item.action === "reply-prompt")!.id;
+  const event = reaction("reaction-duplicate", target);
+  assert.equal(await app.handle(event), "handled");
+  assert.equal(await app.handle(event), "duplicate");
+  await scheduler.advance(20_000);
+  assert.equal(sends.filter((item) => item.action === "core").length, 1);
+  assert.equal(sends.filter((item) => item.action === "cli").length, 1);
+  assert.equal(sends.filter((item) => item.action === "examples").length, 1);
+  assert.equal(typing.filter((item) => item.action === "start").length, 2);
+});
+
+test("reset cancels pending post-activation sends and clears active typing", async () => {
+  const { app, sends, typing, scheduler } = harness();
+  await app.handle(inbound("activate-reset", "activate"));
+  await app.handle(sent("developer-reset", "developer-message"));
+  await app.handle(inbound("reply-reset", "hello"));
+  const target = sends.find((item) => item.action === "reply-prompt")!.id;
+  await app.handle(reaction("reaction-reset", target));
+  await scheduler.advance(2_000);
+  assert.equal(typing.at(-1)!.action, "start");
+
+  await app.handle(inbound("reset-pending", "reset demo"));
+  assert.equal(app.state, "WAITING_FOR_ACTIVATION");
+  assert.equal(typing.at(-1)!.action, "stop");
+  await scheduler.advance(20_000);
+  assert.equal(sends.filter((item) => item.action === "cli").length, 0);
+  assert.equal(sends.filter((item) => item.action === "examples").length, 0);
+  assert.equal(sends.at(-1)!.action, "reset");
+});
+
+test("a delayed send failure still clears the typing indicator", async () => {
+  const { app, sends, typing, scheduler } = harness("cli");
+  await app.handle(inbound("activate-failure", "activate"));
+  await app.handle(sent("developer-failure", "developer-message"));
+  await app.handle(inbound("reply-failure", "hello"));
+  const target = sends.find((item) => item.action === "reply-prompt")!.id;
+  await app.handle(reaction("reaction-failure", target));
+  await scheduler.advance(4_500);
+  assert.deepEqual(typing.map((item) => item.action), ["start", "stop"]);
+  assert.equal(sends.filter((item) => item.action === "examples").length, 0);
 });
 
 test("deduplicates retries", async () => {

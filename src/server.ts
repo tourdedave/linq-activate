@@ -19,13 +19,16 @@ const e164 = /^\+[1-9]\d{7,14}$/;
 if (!e164.test(phoneNumber) || !e164.test(demoRecipient)) throw new Error("Phone numbers must use E.164 format");
 
 const client = new LinqAPIV3({ apiKey });
-const onboarding = new Onboarding(demoRecipient, resetCommand, async (chatId, text, action, eventId) => {
+const onboarding = new Onboarding(demoRecipient, resetCommand, async (chatId, text, action, eventId, options) => {
   const response = await client.chats.messages.send(
     chatId,
-    { message: { parts: [{ type: "text", value: text }] } },
+    { message: { parts: [{ type: "text", value: text }], effect: options?.effect } },
     { idempotencyKey: `linq-onboarding:${eventId}:${action}` },
   );
   return response.message.id;
+}, {
+  start: (chatId) => client.chats.typing.start(chatId),
+  stop: (chatId) => client.chats.typing.stop(chatId),
 });
 
 const app = express();

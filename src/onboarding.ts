@@ -1,19 +1,32 @@
 import type { LinqEvent, MessageData, ReactionData, State } from "./types.js";
 
-const WEBHOOKS_URL = "https://docs.linqapp.com/guides/webhooks/";
 const EXAMPLES_URL = "https://docs.linqapp.com/guides/resources/example/";
 
 const COPY = {
   activated: "You're live 👋\n\nThis is your new Linq number replying to you.\n\nNext: back in your dashboard, copy the Send a message snippet and run it.",
   apiSend: "Nice — that message came from your API call.\n\nNow open Phone UI in your dashboard. You'll see this conversation there too.\n\nThen reply to this message from your phone.",
-  reply: `Got it.\n\nThat reply can be delivered to your app in real time through a webhook.\n\n${WEBHOOKS_URL}\n\nNext: react 👍 to this message.`,
-  core: "👍 Got it.\n\nLinq can send and receive reactions programmatically too.\n\nThat's the core loop:\n\nsend → view → reply → react",
-  cli: "If you live in the terminal, meet the Linq CLI.\n\nIt gives you a faster way to work with Linq while you're building.\n\nhttps://www.youtube.com/watch?v=TBzyegR61Ro",
-  examples: `Ready to build something?\n\nHere are a few things people are already building with Linq:\n\n${EXAMPLES_URL}`,
+  reply: "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message.",
+  core: "Nice — that 👍 came through too.\n\nYou've now completed the core loop:\n\nsend → view → reply → react 🎉",
+  cli: "If you live in the terminal, there's another tool worth knowing about: the Linq CLI.\n\nSee it in action:\nhttps://www.youtube.com/watch?v=TBzyegR61Ro",
+  examples: `Ready to build something?\n\nLinq already has examples for AI agents, bookings, Claude Code, and more:\n\n${EXAMPLES_URL}`,
   reset: "Demo reset. Send `activate` to start again.",
 } as const;
 
-export type SendMessage = (chatId: string, text: string, action: string, eventId: string) => Promise<string>;
+export interface SendOptions {
+  effect?: { type: "screen"; name: "confetti" };
+}
+
+export type SendMessage = (chatId: string, text: string, action: string, eventId: string, options?: SendOptions) => Promise<string>;
+export interface TypingIndicators {
+  start(chatId: string): Promise<void>;
+  stop(chatId: string): Promise<void>;
+}
+export interface Scheduler {
+  setTimeout(callback: () => void, delayMs: number): ReturnType<typeof setTimeout>;
+  clearTimeout(timer: ReturnType<typeof setTimeout>): void;
+}
+
+const defaultScheduler: Scheduler = { setTimeout, clearTimeout };
 
 export class Onboarding {
   state: State = "WAITING_FOR_ACTIVATION";
@@ -21,11 +34,16 @@ export class Onboarding {
   private expectedReactionMessageId?: string;
   private readonly seenEventIds = new Set<string>();
   private readonly appMessageIds = new Set<string>();
+  private readonly pendingTimers = new Map<ReturnType<typeof setTimeout>, (stillActive: boolean) => void>();
+  private sequenceGeneration = 0;
+  private typingChatId?: string;
 
   constructor(
     private readonly demoRecipient: string,
     private readonly resetCommand: string,
     private readonly send: SendMessage,
+    private readonly typing: TypingIndicators,
+    private readonly scheduler: Scheduler = defaultScheduler,
   ) {}
 
   async handle(event: LinqEvent): Promise<"handled" | "ignored" | "duplicate"> {
@@ -56,7 +74,7 @@ export class Onboarding {
 
     const text = data.parts.filter((part) => part.type === "text").map((part) => part.value ?? "").join("").trim();
     if (text === this.resetCommand) {
-      this.reset();
+      await this.reset();
       this.chatId = data.chat.id;
       await this.sendTracked(data.chat.id, COPY.reset, "reset", event.event_id);
       return "handled" as const;
@@ -102,15 +120,57 @@ export class Onboarding {
       data.message_id !== this.expectedReactionMessageId
     ) return "ignored" as const;
 
-    await this.sendTracked(data.chat_id, COPY.core, "core", event.event_id);
-    await this.sendTracked(data.chat_id, COPY.cli, "cli", event.event_id);
-    await this.sendTracked(data.chat_id, COPY.examples, "examples", event.event_id);
+    await this.sendTracked(data.chat_id, COPY.core, "core", event.event_id, {
+      effect: { type: "screen", name: "confetti" },
+    });
     this.transition("COMPLETE");
+    const generation = ++this.sequenceGeneration;
+    void this.runPostActivation(data.chat_id, event.event_id, generation).catch((error) => {
+      console.error("post_activation_failed", { error: error instanceof Error ? error.message : "unknown" });
+    });
     return "handled" as const;
   }
 
-  private async sendTracked(chatId: string, text: string, action: string, eventId: string) {
-    const id = await this.send(chatId, text, action, eventId);
+  private async runPostActivation(chatId: string, eventId: string, generation: number) {
+    if (!await this.delay(2_000, generation)) return;
+    if (!await this.sendAfterTyping(chatId, COPY.cli, "cli", eventId, generation)) return;
+    if (!await this.delay(3_000, generation)) return;
+    await this.sendAfterTyping(chatId, COPY.examples, "examples", eventId, generation);
+  }
+
+  private async sendAfterTyping(chatId: string, text: string, action: string, eventId: string, generation: number) {
+    if (!this.isSequenceActive(generation)) return false;
+    try {
+      await this.typing.start(chatId);
+      this.typingChatId = chatId;
+      if (!await this.delay(2_500, generation)) return false;
+      if (!this.isSequenceActive(generation)) return false;
+      await this.sendTracked(chatId, text, action, eventId);
+      return true;
+    } finally {
+      if (this.typingChatId === chatId) {
+        this.typingChatId = undefined;
+        await this.stopTypingSafely(chatId);
+      }
+    }
+  }
+
+  private delay(delayMs: number, generation: number) {
+    return new Promise<boolean>((resolve) => {
+      const timer = this.scheduler.setTimeout(() => {
+        this.pendingTimers.delete(timer);
+        resolve(this.isSequenceActive(generation));
+      }, delayMs);
+      this.pendingTimers.set(timer, resolve);
+    });
+  }
+
+  private isSequenceActive(generation: number) {
+    return generation === this.sequenceGeneration && this.state === "COMPLETE";
+  }
+
+  private async sendTracked(chatId: string, text: string, action: string, eventId: string, options?: SendOptions) {
+    const id = await this.send(chatId, text, action, eventId, options);
     this.appMessageIds.add(id);
     console.info("outgoing_action", { action });
     return id;
@@ -122,12 +182,29 @@ export class Onboarding {
     console.info("state_transition", { from: previous, to: next });
   }
 
-  private reset() {
+  private async reset() {
+    this.sequenceGeneration++;
+    for (const [timer, resolve] of this.pendingTimers) {
+      this.scheduler.clearTimeout(timer);
+      resolve(false);
+    }
+    this.pendingTimers.clear();
+    const typingChatId = this.typingChatId;
+    this.typingChatId = undefined;
+    if (typingChatId) await this.stopTypingSafely(typingChatId);
     this.state = "WAITING_FOR_ACTIVATION";
     this.chatId = undefined;
     this.expectedReactionMessageId = undefined;
     this.seenEventIds.clear();
     this.appMessageIds.clear();
     console.info("state_transition", { to: this.state, reason: "reset_command" });
+  }
+
+  private async stopTypingSafely(chatId: string) {
+    try {
+      await this.typing.stop(chatId);
+    } catch (error) {
+      console.warn("typing_cleanup_failed", { error: error instanceof Error ? error.message : "unknown" });
+    }
   }
 }
