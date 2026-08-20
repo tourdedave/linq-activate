@@ -108,7 +108,7 @@ test("runs the paced flow with optional Phone UI, confetti, and two typed follow
 
   await app.handle(sent("developer-sent", "developer-message"));
   assert.equal(app.state, "WAITING_FOR_REPLY");
-  assert.equal(sends.at(-1)!.text, "Nice — that message came from your API call.\n\nYou can also view and test conversations from Phone UI in the dashboard.\n\nFor now, reply to this message from your phone.");
+  assert.equal(sends.at(-1)!.text, "Nice — that message came from your API call.\n\nYou can also view and test conversations from Phone UI in the dashboard.\n\nFor now, reply from wherever's convenient — your phone, desktop messaging app, or Phone UI. Any will do.");
   await app.handle(inbound("reply", "hello"));
   assert.equal(app.state, "WAITING_FOR_REACTION");
   assert.equal(sends.at(-1)!.text, "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message — from your phone or Phone UI.");

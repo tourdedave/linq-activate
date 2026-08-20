@@ -5,7 +5,7 @@ const BEST_PRACTICES_URL = "https://docs.linqapp.com/getting-started/best-practi
 
 const COPY = {
   activated: "You're live 👋\n\nThis is your new Linq number replying to you.\n\nNext: back in your dashboard, copy the Send a message snippet and run it.",
-  apiSend: "Nice — that message came from your API call.\n\nYou can also view and test conversations from Phone UI in the dashboard.\n\nFor now, reply to this message from your phone.",
+  apiSend: "Nice — that message came from your API call.\n\nYou can also view and test conversations from Phone UI in the dashboard.\n\nFor now, reply from wherever's convenient — your phone, desktop messaging app, or Phone UI. Any will do.",
   reply: "There it is.\n\nYour reply just came back through Linq as a `message.received` webhook event. That's how your app can respond to incoming messages in real time.\n\nNext: react 👍 to this message — from your phone or Phone UI.",
   core: "Nice — that 👍 came through too.\n\nYou've now completed the core loop:\n\nsend → view → reply → react 🎉",
   cli: "If you live in the terminal, there's another tool worth knowing about: the Linq CLI.\n\nSee it in action:\nhttps://www.youtube.com/watch?v=TBzyegR61Ro",
