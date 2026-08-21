@@ -173,14 +173,11 @@ export class Onboarding {
   private async sendTracked(chatId: string, text: string, action: string, eventId: string, options?: SendOptions) {
     const id = await this.send(chatId, text, action, eventId, options);
     this.appMessageIds.add(id);
-    console.info("outgoing_action", { action });
     return id;
   }
 
   private transition(next: State) {
-    const previous = this.state;
     this.state = next;
-    console.info("state_transition", { from: previous, to: next });
   }
 
   private async reset() {
@@ -198,7 +195,6 @@ export class Onboarding {
     this.expectedReactionMessageId = undefined;
     this.seenEventIds.clear();
     this.appMessageIds.clear();
-    console.info("state_transition", { to: this.state, reason: "reset_command" });
   }
 
   private async stopTypingSafely(chatId: string) {

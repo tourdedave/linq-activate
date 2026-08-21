@@ -56,7 +56,6 @@ app.post("/webhooks/linq", express.raw({ type: "application/json", limit: "256kb
     return response.status(400).json({ error: "invalid webhook payload" });
   }
 
-  console.info("incoming_event", { event_type: event.event_type, state: onboarding.state });
   try {
     const result = await onboarding.handle(event);
     return response.status(200).json({ received: true, result });

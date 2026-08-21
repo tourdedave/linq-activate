@@ -1,19 +1,49 @@
 # Linq activation prototype
 
-A deliberately small, single-user onboarding flow that runs through a Linq number. It has no frontend, database, LLM, or background infrastructure. State and webhook deduplication live in memory and reset when the process restarts.
+[**Demo: Watch Linq Activate in action**](https://youtu.be/kKht1QVc4IY?si=8fh9Oc7I2XQr2rg8&t=31)
+
+> **Unofficial prototype:** Not affiliated with or endorsed by Linq.
+
+A deliberately small, single-user onboarding flow that runs through a Linq number.
+
+**Deliberate constraint:** No LLM; a small deterministic state machine built with Linq’s API and webhooks. This is an intentional design decision, not an omission.
+
+It has no frontend, database, or background infrastructure. State and webhook deduplication live in memory and reset when the process restarts.
 
 It targets Linq Partner API **V3** and pins webhook payloads to **`2026-02-03`**.
 
-## Setup
+## Activation flow
 
-Requirements: Node.js 22+ and a Linq sandbox with an assigned phone number.
+`activate` → API send → reply received by webhook → 👍 reaction → CLI video and example resources
+
+1. Text `activate` to the Linq number and receive the onboarding reply.
+2. Send a message with Linq’s API, then open Phone UI.
+3. Reply from the physical phone; the `message.received` webhook advances the flow.
+4. React 👍 to the next message; the `reaction.added` webhook completes the core loop.
+5. Receive links to the Linq CLI video, examples, and messaging best practices.
+
+The prototype makes the API/webhook loop tangible through one short conversation. The exact `reset demo` command works at any state when sent by `DEMO_RECIPIENT`; it resets the state machine and webhook deduplication.
+
+## Implementation notes
+
+There is no documented webhook for merely opening Phone UI. The next inbound reply is therefore the observable completion signal for that instructional step.
+
+Every app-originated send has a stable `linq-onboarding:` idempotency key. The service remembers returned message IDs and ignores matching `message.sent` events, while recognizing a developer send as a separate outbound message in the activation chat. Webhook event IDs are retained in memory to suppress delivery retries.
+
+## Running the prototype
+
+The following setup and deployment details are provided for reproducing the work sample; they are not the focus of the project.
+
+### Local setup
+
+Requirements: Node.js 24 and a Linq sandbox with an assigned phone number.
 
 ```sh
 npm install
 cp .env.example .env
 ```
 
-Set these variables locally (for example with your shell or a `.env` loader) and as Heroku config vars:
+Set these variables locally, for example with your shell or a `.env` loader:
 
 | Variable | Required | Purpose |
 | --- | --- | --- |
@@ -22,7 +52,7 @@ Set these variables locally (for example with your shell or a `.env` loader) and
 | `LINQ_PHONE_NUMBER` | yes | Assigned sandbox Linq number in E.164 format |
 | `DEMO_RECIPIENT` | yes | The only physical phone allowed to drive the demo, in E.164 format |
 | `RESET_COMMAND` | no | Exact reset text; defaults to `reset demo` |
-| `PORT` | no | HTTP port; Heroku supplies this |
+| `PORT` | no | HTTP port; defaults to `3000` |
 
 Never commit `.env`; it is ignored by Git.
 
@@ -41,7 +71,7 @@ npm start
 
 `GET /health` returns `ok`. Linq sends events to `POST /webhooks/linq`.
 
-## Configure the Linq webhook
+### Configure the Linq webhook
 
 Create a V3 webhook subscription for these three events:
 
@@ -52,7 +82,7 @@ Create a V3 webhook subscription for these three events:
 Pin its target URL to the current webhook schema:
 
 ```text
-https://YOUR-APP.herokuapp.com/webhooks/linq?version=2026-02-03
+https://YOUR-PUBLIC-URL/webhooks/linq?version=2026-02-03
 ```
 
 Subscriptions are created through the API. This minimal command also restricts the subscription to the Linq line used by the demo:
@@ -62,7 +92,7 @@ curl -X POST https://api.linqapp.com/api/partner/v3/webhook-subscriptions \
   -H "Authorization: Bearer $LINQ_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "target_url": "https://YOUR-APP.herokuapp.com/webhooks/linq?version=2026-02-03",
+    "target_url": "https://YOUR-PUBLIC-URL/webhooks/linq?version=2026-02-03",
     "subscribed_events": ["message.received", "message.sent", "reaction.added"],
     "phone_numbers": ["+1YOUR_LINQ_NUMBER"]
   }'
@@ -70,7 +100,7 @@ curl -X POST https://api.linqapp.com/api/partner/v3/webhook-subscriptions \
 
 Save the response's `signing_secret` immediately as `LINQ_WEBHOOK_SECRET`; Linq does not return it again. A target URL may be used only once per account.
 
-## Heroku
+### Optional Heroku deployment
 
 After creating a Heroku app and connecting this repository:
 
@@ -85,30 +115,7 @@ git push heroku main
 
 Heroku runs `npm run build` during the Node build and starts the included `Procfile` command. Check `https://YOUR-APP.herokuapp.com/health`, then configure the webhook URL above.
 
-## Demo flow
-
-1. Deploy/start the app.
-2. If needed, text `reset demo` from `DEMO_RECIPIENT`.
-3. Text `activate` to the Linq number.
-4. Observe the onboarding reply.
-5. Run Linq's dashboard **Send a message** snippet to your physical phone.
-6. Observe the Phone UI instruction.
-7. Open Phone UI in the dashboard.
-8. Reply from the physical phone.
-9. Observe the webhook explanation, then add a 👍 reaction to that message.
-10. Observe the core-loop completion message.
-11. Receive the Linq CLI video.
-12. Receive the Examples link.
-
-The exact reset command works at any state, but only when it arrives from `DEMO_RECIPIENT`. It resets the state machine and in-memory webhook deduplication, then replies: `Demo reset. Send \`activate\` to start again.`
-
-## Implementation notes
-
-There is no documented webhook for merely opening Phone UI. The next inbound reply is therefore the observable completion signal for that instructional step.
-
-Every app-originated send has a stable `linq-onboarding:` idempotency key. The service also remembers returned message IDs and ignores matching `message.sent` events, while a developer send is recognized as a different outbound message in the activation chat. Webhook event IDs are retained in memory to suppress delivery retries.
-
-Current Linq references:
+## References
 
 - [Webhooks](https://docs.linqapp.com/guides/webhooks/)
 - [Webhook events](https://docs.linqapp.com/guides/webhooks/events/)
